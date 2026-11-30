@@ -6,6 +6,9 @@
  * Version: 1.4.1
  * Author: Chip In Sdn Bhd
  * Author URI: https://www.chip-in.asia
+ * Requires PHP: 7.4
+ * Requires at least: 6.3
+ * Requires Plugins: give
  *
  * Copyright: © 2026 CHIP
  * License: GNU General Public License v3.0
