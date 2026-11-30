@@ -142,7 +142,7 @@ abstract class Chip_Givewp_Admin_Settings {
 				'options' => array(
 					'fpx'             => __( 'FPX', 'chip-for-givewp' ),
 					'fpx_b2b1'        => __( 'FPX B2B1', 'chip-for-givewp' ),
-					'crypto_coin'     => __( 'Crypto', 'chip-for-givewp' ),
+					'crypto_coin'     => __( 'Stablecoin', 'chip-for-givewp' ),
 					'duitnow_qr'      => __( 'DuitNow QR', 'chip-for-givewp' ),
 					'cards'           => __( 'Cards (Visa, Mastercard, Maestro)', 'chip-for-givewp' ),
 					'mpgs_apple_pay'  => __( 'Apple Pay', 'chip-for-givewp' ),
