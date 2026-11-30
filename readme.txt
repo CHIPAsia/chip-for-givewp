@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.1
-Stable tag: 1.4.1
+Stable tag: 1.4.2
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -32,9 +32,9 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 
 == Changelog ==
 
-= 1.4.1 - 2026-09-23 =
-* Fixed - Purchases were rejected by CHIP with "due cannot be in the past" whenever the Timing setting was left empty, so no donation could complete. The due limit is now omitted when it is not configured, matching the WooCommerce gateway.
-* Fixed - A failed CHIP API call during checkout surfaced as a fatal error and a blank page instead of a message the donor could act on. Every API response is now validated before it is read.
+= 1.4.2 - 2026-11-30 =
+* Changed - Declared GiveWP as a required plugin with the WordPress Requires Plugins header, so the Plugins screen blocks activation when GiveWP is missing or inactive instead of leaving the CHIP gateway silently unavailable on the donation form.
+* Changed - Removed the retired plugintests.com badges from the repository README.
 
 [See changelog for all versions](https://github.com/CHIPAsia/chip-for-givewp/releases).
 
