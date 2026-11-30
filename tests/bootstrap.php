@@ -14,7 +14,7 @@ if ( ! defined( 'GWP_CHIP_PLUGIN_PATH' ) ) {
 }
 
 if ( ! defined( 'GWP_CHIP_MODULE_VERSION' ) ) {
-	define( 'GWP_CHIP_MODULE_VERSION', 'v1.4.1' );
+	define( 'GWP_CHIP_MODULE_VERSION', 'v1.4.3' );
 }
 
 $autoload = GWP_CHIP_PLUGIN_PATH . 'vendor/autoload.php';
