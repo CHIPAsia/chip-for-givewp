@@ -81,7 +81,7 @@ MYR (Malaysian Ringgit) only. A donation in any other currency is not sent to CH
 
 = Which payment methods can donors choose? =
 
-Every method that is enabled for your brand on the CHIP payment page, for example FPX, cards (Visa, Mastercard, Maestro), DuitNow QR, Apple Pay, Google Pay, ShopeePay, Touch 'n Go, GrabPay, Maybank QR, Atome and Crypto.
+Every method that is enabled for your brand on the CHIP payment page, for example FPX, cards (Visa, Mastercard, Maestro), DuitNow QR, Apple Pay, Google Pay, ShopeePay, Touch 'n Go, GrabPay, Maybank QR, Atome and Stablecoin.
 
 To limit the list, tick the methods you want in Payment Method Whitelist in the CHIP settings. Leave every box unticked to offer all methods enabled on your brand. Methods that your brand has not enabled, or that do not support the donation amount, are not shown to the donor.
 
