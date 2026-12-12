@@ -75,7 +75,69 @@ class Chip_Givewp_Listener {
 	 */
 	public function get_redirect_url( $params ) {
 		$params[ self::REDIRECT_KEY ] = self::REDIRECT_PASSPHRASE;
+
+		if ( isset( $params['donation_id'] ) ) {
+			$status        = isset( $params['status'] ) ? (string) $params['status'] : '';
+			$params['sig'] = self::get_redirect_signature( $params['donation_id'], $status );
+		}
+
 		return add_query_arg( $params, site_url( '/' ) );
+	}
+
+	/**
+	 * Builds the per-donation signature that binds a redirect URL to one donation.
+	 *
+	 * The redirect passphrase is a public constant, so on its own it
+	 * authenticates nothing: any client can call the handler with any donation
+	 * id. The signature binds the donation id and the requested status to this
+	 * site's salts, so a client cannot reuse its own redirect URL to change the
+	 * state of another donation.
+	 *
+	 * @param int    $donation_id Donation id.
+	 * @param string $status      Requested status.
+	 * @return string
+	 */
+	public static function get_redirect_signature( $donation_id, $status ) {
+		return hash_hmac( 'sha256', absint( $donation_id ) . '|' . (string) $status, wp_salt( 'nonce' ) );
+	}
+
+	/**
+	 * Reports whether a redirect request carries the signature for its own
+	 * donation id and status.
+	 *
+	 * Missing and malformed signatures are both rejected, and the comparison is
+	 * constant time so a client cannot learn the expected value byte by byte.
+	 *
+	 * @param int    $donation_id Donation id from the request.
+	 * @param string $status      Requested status from the request.
+	 * @param string $signature   Signature from the request.
+	 * @return bool
+	 */
+	public static function is_redirect_signature_valid( $donation_id, $status, $signature ) {
+		if ( ! is_string( $signature ) || '' === $signature ) {
+			return false;
+		}
+
+		return hash_equals( self::get_redirect_signature( $donation_id, $status ), $signature );
+	}
+
+	/**
+	 * Answers a redirect whose signature does not hold, without touching the
+	 * donation.
+	 *
+	 * Uses wp_die() rather than give_die(): GiveWP's die handler ends the
+	 * request with `die()` and prints nothing on the front end, which would
+	 * leave the donor on a blank page with a 200 status. The default handler
+	 * renders the message and sends the 403.
+	 *
+	 * @return void
+	 */
+	private function reject_redirect() {
+		wp_die(
+			esc_html__( 'This payment link is no longer valid. Please return to the donation form to start a new donation.', 'chip-for-givewp' ),
+			esc_html__( 'Payment link expired', 'chip-for-givewp' ),
+			array( 'response' => 403 )
+		);
 	}
 
 	/**
@@ -90,6 +152,29 @@ class Chip_Givewp_Listener {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; validated via passphrase.
 		if ( self::REDIRECT_PASSPHRASE !== $_GET[ self::REDIRECT_KEY ] ) {
 			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; donation_id is sanitized below.
+		$donation_id = isset( $_GET['donation_id'] ) ? absint( $_GET['donation_id'] ) : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; status is sanitized below.
+		$status = isset( $_GET['status'] ) ? sanitize_text_field( wp_unslash( $_GET['status'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; sig is sanitized below.
+		$signature = isset( $_GET['sig'] ) ? sanitize_text_field( wp_unslash( $_GET['sig'] ) ) : '';
+
+		$signature_is_valid = self::is_redirect_signature_valid( $donation_id, $status, $signature );
+
+		// A cancel request changes the donation state, so it must carry the
+		// per-donation signature. The paid and failed paths re-verify the
+		// payment against the CHIP API and match the total, so they remain
+		// usable for redirect URLs minted before this signature existed.
+		if ( 'cancel' === $status && ! $signature_is_valid ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel redirect rejected: invalid or missing signature', 'chip-for-givewp' ) );
+			$this->reject_redirect();
+		}
+
+		if ( '' !== $signature && ! $signature_is_valid ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Redirect rejected: invalid signature', 'chip-for-givewp' ) );
+			$this->reject_redirect();
 		}
 
 		Chip_Givewp_Helper::log( null, LogType::INFO, __( 'Redirect received', 'chip-for-givewp' ) );
@@ -125,6 +210,92 @@ class Chip_Givewp_Listener {
 	}
 
 	/**
+	 * Records a donor-initiated cancellation, after the payment is verified.
+	 *
+	 * The redirect passphrase is public, so this method trusts only the CHIP
+	 * API: a donation is cancelled only when it belongs to this gateway, holds
+	 * no completed payment yet, and CHIP reports a purchase that is not paid.
+	 *
+	 * @param int    $donation_id Donation id.
+	 * @param int    $form_id     Form id.
+	 * @param string $prefix      Settings prefix.
+	 */
+	private function handle_cancel( $donation_id, $form_id, $prefix ) {
+
+		if ( give_is_payment_complete( $donation_id ) || 'refunded' === give_get_payment_status( $donation_id ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: donation is already paid or refunded', 'chip-for-givewp' ) );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, true );
+			return;
+		}
+
+		$payment_id = give_get_meta( $donation_id, '_chip_purchase_id', true, false, 'donation' );
+
+		if ( ! $payment_id ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: no CHIP purchase id is stored for the donation', 'chip-for-givewp' ) );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
+			return;
+		}
+
+		$secret_key = give_is_test_mode() ? Chip_Givewp_Helper::get_fields( $form_id, 'chip-test-secret-key', $prefix ) : Chip_Givewp_Helper::get_fields( $form_id, 'chip-secret-key', $prefix );
+		$brand_id   = Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix );
+
+		$chip    = Chip_Givewp_API::get_instance( $secret_key, $brand_id );
+		$payment = $chip->get_payment( $payment_id );
+
+		if ( ! is_array( $payment ) || empty( $payment['id'] ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: the CHIP payment could not be retrieved', 'chip-for-givewp' ) );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
+			return;
+		}
+
+		if ( isset( $payment['status'] ) && 'paid' === $payment['status'] ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: CHIP reports the payment as paid', 'chip-for-givewp' ), $payment );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, true );
+			return;
+		}
+
+		Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Donor cancelled the payment on CHIP checkout', 'chip-for-givewp' ) );
+		give_update_payment_status( $donation_id, 'cancelled' );
+
+		$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
+	}
+
+	/**
+	 * Redirects the donor after a cancelled payment.
+	 *
+	 * @param int    $donation_id Donation id.
+	 * @param int    $form_id     Form id.
+	 * @param string $prefix      Settings prefix.
+	 * @param bool   $success     Redirect to the success page instead of the cancel page.
+	 */
+	private function redirect_after_cancel( $donation_id, $form_id, $prefix, $success = false ) {
+
+		if ( $success ) {
+			$return = add_query_arg(
+				array(
+					'payment-confirmation' => 'chip',
+					'payment-id'           => $donation_id,
+				),
+				give_get_success_page_uri()
+			);
+
+			wp_safe_redirect( $return );
+			exit;
+		}
+
+		$cancel_url = Chip_Givewp_Helper::get_fields( $form_id, 'chip-cancel-url', $prefix );
+
+		if ( $cancel_url && filter_var( $cancel_url, FILTER_VALIDATE_URL ) ) {
+			// phpcs:ignore WordPress.Security.SafeRedirect -- Cancel URL is user-configured and validated via FILTER_VALIDATE_URL.
+			wp_redirect( $cancel_url );
+		} else {
+			wp_safe_redirect( give_get_failed_transaction_uri( '?payment-id=' . $donation_id ) );
+		}
+
+		exit;
+	}
+
+	/**
 	 * Processes the payment status update.
 	 */
 	private function handle_processing() {
@@ -149,34 +320,19 @@ class Chip_Givewp_Listener {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; status is sanitized below.
 		$redirect_status = isset( $_GET['status'] ) ? sanitize_text_field( wp_unslash( $_GET['status'] ) ) : '';
 
-		// User explicitly cancelled on CHIP checkout page.
-		if ( 'cancel' === $redirect_status ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Donor cancelled the payment on CHIP checkout', 'chip-for-givewp' ) );
-			give_update_payment_status( $donation_id, 'cancelled' );
+		// Resolve the gateway before any status write: an unauthenticated
+		// redirect must never change a donation that this plugin does not own.
+		$payment_gateway = give_get_payment_gateway( $donation_id );
 
-			$cancel_url = Chip_Givewp_Helper::get_fields( $form_id, 'chip-cancel-url', $prefix );
-			if ( $cancel_url && filter_var( $cancel_url, FILTER_VALIDATE_URL ) ) {
-				// phpcs:ignore WordPress.Security.SafeRedirect -- Cancel URL is user-configured and validated via FILTER_VALIDATE_URL.
-				wp_redirect( $cancel_url );
-			} else {
-				wp_safe_redirect( give_get_failed_transaction_uri( '?payment-id=' . $donation_id ) );
-			}
+		if ( ! in_array( $payment_gateway, array( 'chip', 'chip_block' ), true ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
 			exit;
 		}
 
-		$payment_gateway = give_get_payment_gateway( $donation_id );
-
-		$chip_block_view = false;
-
-		if ( 'chip_block' === $payment_gateway ) {
-			$chip_block_view = true;
-		}
-
-		if ( ! $chip_block_view ) {
-			if ( 'chip' !== $payment_gateway ) {
-				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
-				exit;
-			}
+		// User explicitly cancelled on CHIP checkout page.
+		if ( 'cancel' === $redirect_status ) {
+			$this->handle_cancel( $donation_id, $form_id, $prefix );
+			return;
 		}
 
 		$payment_id = give_get_meta( $donation_id, '_chip_purchase_id', true, false, 'donation' );
