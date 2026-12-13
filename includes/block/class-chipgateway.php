@@ -152,6 +152,11 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 
 		$form_id = $donation->formId;
 
+		// The merchant disabled CHIP for this form; do not create a purchase for it.
+		if ( Chip_Givewp_Helper::is_chip_disabled_for_form( $form_id ) ) {
+			throw new PaymentGatewayException( esc_html__( 'CHIP is not available for this donation form.', 'chip-for-givewp' ) );
+		}
+
 		$customization = give_get_meta( $form_id, '_give_customize_chip_donations', true );
 
 		$prefix = '';

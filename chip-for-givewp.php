@@ -143,19 +143,22 @@ class Chip_Givewp {
 	/**
 	 * Filters the gateway list based on form settings.
 	 *
+	 * The exemption for the form builder is decided from the admin screen, not
+	 * from the request URI: a front-end request can put anything in the URI, and
+	 * with the old check a donor could keep CHIP enabled on a form whose CHIP
+	 * configuration the merchant disabled.
+	 *
 	 * @param array $gateway_list Available gateways.
 	 * @param int   $form_id      Form ID.
 	 * @return array
 	 */
 	public function filter_gateway( $gateway_list, $form_id ) {
-		if ( isset( $_SERVER['REQUEST_URI'] ) ) {
-			if (
-				( false === strpos( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), '/wp-admin/post-new.php?post_type=give_forms' ) )
-				&& $form_id
-				&& ! give_is_setting_enabled( give_get_meta( $form_id, '_give_customize_chip_donations', true, 'global' ), array( 'enabled', 'global' ) )
-			) {
-				unset( $gateway_list['chip'] );
-			}
+		if ( ! $form_id ) {
+			return $gateway_list;
+		}
+
+		if ( Chip_Givewp_Helper::is_chip_disabled_for_form( $form_id ) && ! Chip_Givewp_Helper::is_form_builder_screen() ) {
+			unset( $gateway_list['chip'] );
 		}
 
 		return $gateway_list;
