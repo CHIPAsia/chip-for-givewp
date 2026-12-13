@@ -173,12 +173,12 @@ class Chip_Givewp_Listener {
 		// payment against the CHIP API and match the total, so they remain
 		// usable for redirect URLs minted before this signature existed.
 		if ( 'cancel' === $status && ! $signature_is_valid ) {
-			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_rejected_' . $donation_id, LogType::ERROR, __( 'Cancel redirect rejected: invalid or missing signature', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_rejected', LogType::ERROR, __( 'Cancel redirect rejected: invalid or missing signature', 'chip-for-givewp' ) );
 			$this->reject_redirect();
 		}
 
 		if ( '' !== $signature && ! $signature_is_valid ) {
-			Chip_Givewp_Helper::log_throttled( $donation_id, 'signature_rejected_' . $donation_id, LogType::ERROR, __( 'Redirect rejected: invalid signature', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'signature_rejected', LogType::ERROR, __( 'Redirect rejected: invalid signature', 'chip-for-givewp' ) );
 			$this->reject_redirect();
 		}
 
@@ -250,6 +250,47 @@ class Chip_Givewp_Listener {
 	 */
 	public static function should_fail( $donation_id ) {
 		return in_array( give_get_payment_status( $donation_id ), array( 'pending', 'processing' ), true );
+	}
+
+	/**
+	 * Reports whether a donation may be marked paid.
+	 *
+	 * A refunded or cancelled donation must keep that record: publishing it again
+	 * would claim money the merchant has already returned, and a donation that is
+	 * already complete needs no write.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return bool
+	 */
+	public static function should_publish( $donation_id ) {
+		return in_array( give_get_payment_status( $donation_id ), array( 'pending', 'processing', 'failed' ), true );
+	}
+
+	/**
+	 * Marks a donation paid and stamps the CHIP purchase id as its transaction.
+	 *
+	 * @param int   $donation_id Donation id.
+	 * @param array $payment     Payment as reported by CHIP.
+	 * @return bool Whether the donation was written.
+	 */
+	private function publish_donation( $donation_id, $payment ) {
+		if ( ! self::should_publish( $donation_id ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Publish ignored: the donation is refunded, cancelled or already complete.', 'chip-for-givewp' ), $payment );
+
+			return false;
+		}
+
+		Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Status updated to publish', 'chip-for-givewp' ), $payment );
+
+		$give_payment = new Give_Payment( $donation_id );
+
+		if ( $give_payment && $give_payment->ID > 0 ) {
+			$give_payment->status         = 'publish';
+			$give_payment->transaction_id = $payment['id'];
+			$give_payment->save();
+		}
+
+		return true;
 	}
 
 	/**
@@ -441,7 +482,7 @@ class Chip_Givewp_Listener {
 		$payment_gateway = give_get_payment_gateway( $donation_id );
 
 		if ( ! in_array( $payment_gateway, array( 'chip', 'chip_block' ), true ) ) {
-			Chip_Givewp_Helper::log_throttled( $donation_id, 'gateway_mismatch_' . $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'gateway_mismatch', LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
 			$this->reject_redirect( __( 'This payment link does not belong to this gateway.', 'chip-for-givewp' ) );
 		}
 
@@ -582,6 +623,32 @@ class Chip_Givewp_Listener {
 				);
 			}
 
+			/*
+			 * The payment this request started with is a cached read: it can
+			 * complete between that read and this write. Re-read the gateway
+			 * inside the lock and let that answer decide, so a request that
+			 * arrives while a payment is completing publishes the donation
+			 * instead of recording money that has been taken as failed. This is
+			 * also what makes the unsigned failure path safe: the write no longer
+			 * reflects what the caller asked for, only what the gateway reports.
+			 */
+			$chip_for_reread = Chip_Givewp_API::get_instance(
+				$secret_key,
+				Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix )
+			);
+			$latest_payment  = $chip_for_reread->get_payment( $payment_id );
+
+			if ( is_array( $latest_payment ) && isset( $latest_payment['status'] ) ) {
+				$payment = $latest_payment;
+
+				if ( 'paid' === $payment['status'] ) {
+					Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'The payment completed before the failure write; the donation is published instead.', 'chip-for-givewp' ), $payment );
+
+					$this->publish_donation( $donation_id, $payment );
+					$this->release_payment_lock_and_redirect( $donation_id, true );
+				}
+			}
+
 			if ( ! self::should_fail( $donation_id ) ) {
 				Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Failure ignored: the donation is no longer in a state a failure may replace.', 'chip-for-givewp' ), $payment );
 
@@ -613,21 +680,8 @@ class Chip_Givewp_Listener {
 			);
 		}
 
-		if ( ! give_is_payment_complete( $donation_id ) ) {
-			if ( 'paid' === $payment['status'] ) {
-
-				Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Status updated to publish', 'chip-for-givewp' ), $payment );
-
-				$give_payment = new Give_Payment( $donation_id );
-
-				if ( $give_payment && $give_payment->ID > 0 ) {
-
-					$give_payment->status         = 'publish';
-					$give_payment->transaction_id = $payment['id'];
-					$give_payment->save();
-
-				}
-			}
+		if ( ! give_is_payment_complete( $donation_id ) && 'paid' === $payment['status'] ) {
+			$this->publish_donation( $donation_id, $payment );
 		}
 
 		Chip_Givewp_Helper::release_donation_lock( $donation_id, 'payment' );
