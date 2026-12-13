@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 1.4.4
+Stable tag: 1.4.5
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -32,15 +32,12 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 
 == Changelog ==
 
-= 1.4.4 - 2026-12-13 =
-* Security - A cancel link now carries a signature bound to its own donation, so the publicly known redirect passphrase can no longer cancel another donor's donation. A cancel link created before this update is answered with a 403 and the donation is left untouched; the donor starts the donation again.
-* Security - A callback or redirect can no longer change a donation that does not belong to this gateway: the gateway is resolved before any status is written, and a request for another gateway is answered with a 403.
-* Security - The refund button now records the refund and refuses a second refund of the same donation, including two requests that arrive at the same time; it also checks the gateway and the stored transaction before calling CHIP.
-* Security - Uninstalling removes both secret keys and the per-form overrides, including the copies GiveWP 4.x keeps in its own form-meta table, together with the cached public keys.
-* Security - CHIP is no longer offered on a donation form where the merchant disabled it, and a hand-made checkout request cannot create a CHIP payment for that form.
-* Changed - The secret keys are now stored encrypted when the site runs GiveWP 4.21.0.1 or newer, which removes them from the core settings export and from a readable database copy. Define GIVE_ENCRYPTION_KEY in wp-config.php to keep them readable across a host move or a salt change; if they cannot be decrypted the gateway is not offered and an administrator is told which screen to enter them on.
-* Fixed - Log entries that were written with a donation id went to an existing log row instead of a new one, so some entries never appeared under Tools, Logs.
-* Changed - Declared support for WordPress 7.2.
+= 1.4.5 - 2026-12-13 =
+* Security - A failure redirect can no longer replace a refunded, cancelled or settled donation, and can no longer record a payment as failed while that payment is completing: the write takes the same per-donation lock as the other branches and only replaces a donation that is still pending or processing.
+* Security - A verified callback now has to name the purchase stored on the donation it is sent for, so a recorded callback body can no longer settle another donation of the same total or stamp a foreign transaction id on it.
+* Changed - Repeated entries on the redirect and callback paths are written to the log at most once per five minutes per donation, so an anonymous client cannot grow the log table one request at a time.
+* Fixed - Uninstalling the plugin on a multisite network now removes the CHIP keys of every site in the network, not only the site that handled the request.
+* Changed - The compatibility matrix tests PHP 8.6, the current stable release.
 
 [See changelog for all versions](https://github.com/CHIPAsia/chip-for-givewp/releases).
 
