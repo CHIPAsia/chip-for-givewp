@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 1.4.3
+Stable tag: 1.4.4
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -32,9 +32,15 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 
 == Changelog ==
 
-= 1.4.3 - 2026-11-30 =
-* Changed - Expanded the plugin FAQ: where the Brand ID and Secret Key live, connecting a form, supported currencies, choosing and restricting payment methods, GiveWP 3.0 forms, recurring donations, card data, callbacks, donations stuck on Pending, refunds, logs, the payment window, the minimum amount, the customisation filters and testing without real money.
-* Changed - The Payment Method Whitelist labels the crypto_coin method Stablecoin instead of Crypto, matching the name CHIP uses on the payment page and in the other CHIP plugins. The identifier sent to the gateway is unchanged, so saved settings keep working.
+= 1.4.4 - 2026-12-13 =
+* Security - A cancel link now carries a signature bound to its own donation, so the publicly known redirect passphrase can no longer cancel another donor's donation. A cancel link created before this update is answered with a 403 and the donation is left untouched; the donor starts the donation again.
+* Security - A callback or redirect can no longer change a donation that does not belong to this gateway: the gateway is resolved before any status is written, and a request for another gateway is answered with a 403.
+* Security - The refund button now records the refund and refuses a second refund of the same donation, including two requests that arrive at the same time; it also checks the gateway and the stored transaction before calling CHIP.
+* Security - Uninstalling removes both secret keys and the per-form overrides, including the copies GiveWP 4.x keeps in its own form-meta table, together with the cached public keys.
+* Security - CHIP is no longer offered on a donation form where the merchant disabled it, and a hand-made checkout request cannot create a CHIP payment for that form.
+* Changed - The secret keys are now stored encrypted when the site runs GiveWP 4.21.0.1 or newer, which removes them from the core settings export and from a readable database copy. Define GIVE_ENCRYPTION_KEY in wp-config.php to keep them readable across a host move or a salt change; if they cannot be decrypted the gateway is not offered and an administrator is told which screen to enter them on.
+* Fixed - Log entries that were written with a donation id went to an existing log row instead of a new one, so some entries never appeared under Tools, Logs.
+* Changed - Declared support for WordPress 7.2.
 
 [See changelog for all versions](https://github.com/CHIPAsia/chip-for-givewp/releases).
 
@@ -141,6 +147,10 @@ Yes. Donation Instructions appears on the form and after submission, and can be 
 = What is the minimum donation amount? =
 
 RM 1.00. Some payment methods also have their own minimum amount, set by CHIP, and a method that does not support the donation amount is not offered to the donor.
+
+= Are my CHIP keys encrypted in the database? =
+
+On GiveWP 4.21.0.1 and newer the Secret Key and the Test Secret Key are stored encrypted, so a core settings export or a copy of the database no longer contains them in readable form. The encryption key is derived from your site salts unless you define GIVE_ENCRYPTION_KEY in wp-config.php. Define it before you move the database to another host or regenerate the salts, otherwise the stored keys cannot be read after the move: the gateway is then not offered at checkout and the Plugins screen tells you to enter the keys again on GiveWP Settings, Gateways, CHIP.
 
 = Can I customise the checkout request or the redirect? =
 

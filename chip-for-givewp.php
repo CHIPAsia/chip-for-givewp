@@ -3,7 +3,7 @@
  * Plugin Name: CHIP for GiveWP
  * Plugin URI: https://wordpress.org/plugins/chip-for-givewp/
  * Description: CHIP - Digital Finance Platform
- * Version: 1.4.3
+ * Version: 1.4.4
  * Author: Chip In Sdn Bhd
  * Author URI: https://www.chip-in.asia
  * Requires PHP: 7.4
@@ -19,7 +19,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'GWP_CHIP_MODULE_VERSION', 'v1.4.3' );
+define( 'GWP_CHIP_MODULE_VERSION', 'v1.4.4' );
 
 /**
  * Main plugin class.
