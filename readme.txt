@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 1.4.5
+Stable tag: 1.4.6
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -32,12 +32,10 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 
 == Changelog ==
 
-= 1.4.5 - 2026-12-13 =
-* Security - A failure redirect can no longer replace a refunded, cancelled or settled donation, and can no longer record a payment as failed while that payment is completing: the write takes the same per-donation lock as the other branches and only replaces a donation that is still pending or processing.
-* Security - A verified callback now has to name the purchase stored on the donation it is sent for, so a recorded callback body can no longer settle another donation of the same total or stamp a foreign transaction id on it.
-* Changed - Repeated entries on the redirect and callback paths are written to the log at most once per five minutes per donation, so an anonymous client cannot grow the log table one request at a time.
-* Fixed - Uninstalling the plugin on a multisite network now removes the CHIP keys of every site in the network, not only the site that handled the request.
-* Changed - The compatibility matrix tests PHP 8.6, the current stable release.
+= 1.4.6 - 2026-12-13 =
+* Security - A payment confirmation replayed after a refund no longer puts a refunded or cancelled donation back to paid: the donation is published only from a pending, processing or failed state.
+* Security - When a payment completes while a failure request is being processed, the donation is now recorded as paid instead of failed, because the purchase is read from CHIP again inside the per-donation lock before the status is written.
+* Fixed - Repeated entries on the redirect and callback paths are throttled per call site instead of per donation, so varying the donation id in a request no longer adds a log row and a cached value each time.
 
 [See changelog for all versions](https://github.com/CHIPAsia/chip-for-givewp/releases).
 
