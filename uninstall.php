@@ -14,6 +14,12 @@ global $wpdb;
 delete_option( 'chip-for-givewp-webhook' );
 
 /*
+ * Records that the stored keys were migrated to encrypted form; it only means
+ * something while the plugin is installed.
+ */
+delete_option( 'chip_givewp_secrets_encrypted' );
+
+/*
  * The CHIP secret keys are plugin configuration: leaving them behind keeps a
  * usable credential in the database after the plugin is gone.
  *
