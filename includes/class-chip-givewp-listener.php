@@ -173,16 +173,16 @@ class Chip_Givewp_Listener {
 		// payment against the CHIP API and match the total, so they remain
 		// usable for redirect URLs minted before this signature existed.
 		if ( 'cancel' === $status && ! $signature_is_valid ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel redirect rejected: invalid or missing signature', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( 'cancel_rejected_' . $donation_id, LogType::ERROR, __( 'Cancel redirect rejected: invalid or missing signature', 'chip-for-givewp' ) );
 			$this->reject_redirect();
 		}
 
 		if ( '' !== $signature && ! $signature_is_valid ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Redirect rejected: invalid signature', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( 'signature_rejected_' . $donation_id, LogType::ERROR, __( 'Redirect rejected: invalid signature', 'chip-for-givewp' ) );
 			$this->reject_redirect();
 		}
 
-		Chip_Givewp_Helper::log( null, LogType::INFO, __( 'Redirect received', 'chip-for-givewp' ) );
+		Chip_Givewp_Helper::log_throttled( 'redirect_received', LogType::INFO, __( 'Redirect received', 'chip-for-givewp' ) );
 
 		$this->handle_processing();
 	}
@@ -204,7 +204,7 @@ class Chip_Givewp_Listener {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP webhook has no nonce; validated via shared passphrase.
 		if ( $passphrase !== $_GET[ self::CALLBACK_KEY ] ) {
 			/* translators: 1: Callback failed */
-			Chip_Givewp_Helper::log( null, LogType::NOTICE, __( 'Callback failed due to invalid passphrase: %1$s', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( 'callback_bad_passphrase', LogType::NOTICE, __( 'Callback failed due to invalid passphrase: %1$s', 'chip-for-givewp' ) );
 			return;
 		}
 
@@ -235,6 +235,21 @@ class Chip_Givewp_Listener {
 		}
 
 		return ! ( isset( $payment['status'] ) && 'paid' === $payment['status'] );
+	}
+
+	/**
+	 * Reports whether a donation is in a state a failure may replace.
+	 *
+	 * Only a donation that has neither settled nor been closed by the donor or
+	 * by a refund may be marked failed. Without this a request that names a paid,
+	 * refunded or cancelled donation overwrites that record and the donation no
+	 * longer matches the money that moved.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return bool
+	 */
+	public static function should_fail( $donation_id ) {
+		return in_array( give_get_payment_status( $donation_id ), array( 'pending', 'processing' ), true );
 	}
 
 	/**
@@ -357,7 +372,7 @@ class Chip_Givewp_Listener {
 	private function handle_processing() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect/callback has no nonce; validated via passphrase above.
 		if ( ! isset( $_GET['donation_id'] ) ) {
-			Chip_Givewp_Helper::log( null, LogType::ERROR, __( 'Processing halted due to empty donation id', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( 'empty_donation_id', LogType::ERROR, __( 'Processing halted due to empty donation id', 'chip-for-givewp' ) );
 			status_header( 403 );
 			exit;
 		}
@@ -381,7 +396,7 @@ class Chip_Givewp_Listener {
 		$payment_gateway = give_get_payment_gateway( $donation_id );
 
 		if ( ! in_array( $payment_gateway, array( 'chip', 'chip_block' ), true ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( 'gateway_mismatch_' . $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
 			$this->reject_redirect( __( 'This payment link does not belong to this gateway.', 'chip-for-givewp' ) );
 		}
 
@@ -454,6 +469,20 @@ class Chip_Givewp_Listener {
 					give_die( __( 'Failed verification and API fallback failed.', 'chip-for-givewp' ), 403 );
 				}
 			} else {
+				/*
+				 * A verified body proves CHIP signed those bytes, not that they
+				 * describe the donation named in this request. Without the
+				 * binding below a recorded body settles any donation of the same
+				 * total and stamps the other purchase's id on it.
+				 */
+				$payload_id         = isset( $payload['id'] ) ? (string) sanitize_key( $payload['id'] ) : '';
+				$stored_purchase_id = (string) sanitize_key( (string) give_get_meta( $donation_id, '_chip_purchase_id', true, false, 'donation' ) );
+
+				if ( '' === $payload_id || '' === $stored_purchase_id || ! hash_equals( $stored_purchase_id, $payload_id ) ) {
+					Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Callback payload rejected: it does not belong to this donation.', 'chip-for-givewp' ) );
+					give_die( __( 'Callback payload does not belong to this donation.', 'chip-for-givewp' ), __( 'Failed verification', 'chip-for-givewp' ), 403 );
+				}
+
 				$payment = $payload;
 			}
 
@@ -488,9 +517,50 @@ class Chip_Givewp_Listener {
 		}
 
 		if ( 'paid' !== $payment['status'] ) {
+			/*
+			 * The failure write is serialised with the paid path for the same
+			 * reason: between the get_payment() read above and this write the
+			 * payment can complete, and a failure written afterwards would
+			 * contradict money that has been taken. A refunded or cancelled
+			 * donation is not replaced either: its record has to keep matching
+			 * the money that already moved.
+			 */
+			$lock_result = $GLOBALS['wpdb']->get_var(
+				"SELECT GET_LOCK('gwp_chip_payment_$donation_id', 15);"
+			);
+
+			if ( 1 !== (int) $lock_result ) {
+				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Could not acquire payment lock, possible duplicate processing attempt.', 'chip-for-givewp' ) );
+				give_die( __( 'Payment is being processed, please refresh in a moment.', 'chip-for-givewp' ), 409 );
+			}
+
+			if ( ! self::should_fail( $donation_id ) ) {
+				Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Failure ignored: the donation is no longer in a state a failure may replace.', 'chip-for-givewp' ), $payment );
+
+				$GLOBALS['wpdb']->get_results( "SELECT RELEASE_LOCK('gwp_chip_payment_$donation_id');" );
+
+				if ( give_is_payment_complete( $donation_id ) ) {
+					wp_safe_redirect(
+						add_query_arg(
+							array(
+								'payment-confirmation' => 'chip',
+								'payment-id'           => $donation_id,
+							),
+							give_get_success_page_uri()
+						)
+					);
+				} else {
+					wp_safe_redirect( give_get_failed_transaction_uri( '?payment-id=' . $donation_id ) );
+				}
+
+				exit;
+			}
+
 			Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Status updated to failed', 'chip-for-givewp' ), $payment );
 
 			give_update_payment_status( $donation_id, 'failed' );
+
+			$GLOBALS['wpdb']->get_results( "SELECT RELEASE_LOCK('gwp_chip_payment_$donation_id');" );
 
 			$cancel_url = Chip_Givewp_Helper::get_fields( $form_id, 'chip-cancel-url', $prefix );
 			if ( $cancel_url && filter_var( $cancel_url, FILTER_VALIDATE_URL ) ) {
