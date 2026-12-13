@@ -41,6 +41,89 @@ class Chip_Givewp_Helper {
 	}
 
 	/**
+	 * Reports whether a donation was already refunded through CHIP.
+	 *
+	 * Two records can answer: the donation status, which GiveWP sets on every
+	 * refund, and the `chip_is_refunded` flag, which the two refund paths write.
+	 * The status is checked as well because donations refunded before the flag
+	 * existed carry no flag, and calling the CHIP refund API twice is what the
+	 * guard exists to prevent. In the AJAX path the status half can never be
+	 * true — give_is_payment_complete() there already requires the publish
+	 * status — so only the flag protects that path; refundDonation() relies on
+	 * both.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return bool
+	 */
+	public static function is_donation_refunded( $donation_id ) {
+		if ( 'refunded' === give_get_payment_status( $donation_id ) ) {
+			return true;
+		}
+
+		return 1 === (int) give_get_payment_meta( $donation_id, 'chip_is_refunded', true );
+	}
+
+	/**
+	 * Takes the per-donation lock that serialises a refund.
+	 *
+	 * Two refund requests for the same donation can both pass the state checks
+	 * before either has called CHIP; the lock makes the second one wait and then
+	 * see the result of the first. An acquired lock is released at the end of the
+	 * request at the latest, when the connection closes.
+	 *
+	 * @param int    $donation_id Donation id.
+	 * @param string $purpose     Short name of the operation.
+	 * @param int    $timeout     Seconds to wait for the lock.
+	 * @return bool
+	 */
+	public static function acquire_donation_lock( $donation_id, $purpose, $timeout = 10 ) {
+		$lock_name = sprintf( 'gwp_chip_%s_%d', preg_replace( '/[^a-z_]/', '', (string) $purpose ), absint( $donation_id ) );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Advisory lock, nothing to cache.
+		$lock_result = $GLOBALS['wpdb']->get_var(
+			$GLOBALS['wpdb']->prepare( 'SELECT GET_LOCK(%s, %d);', $lock_name, absint( $timeout ) )
+		);
+
+		return 1 === (int) $lock_result;
+	}
+
+	/**
+	 * Releases the per-donation lock.
+	 *
+	 * @param int    $donation_id Donation id.
+	 * @param string $purpose     Short name of the operation.
+	 * @return void
+	 */
+	public static function release_donation_lock( $donation_id, $purpose ) {
+		$lock_name = sprintf( 'gwp_chip_%s_%d', preg_replace( '/[^a-z_]/', '', (string) $purpose ), absint( $donation_id ) );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Advisory lock, nothing to cache.
+		$GLOBALS['wpdb']->get_results(
+			$GLOBALS['wpdb']->prepare( 'SELECT RELEASE_LOCK(%s);', $lock_name )
+		);
+	}
+
+	/**
+	 * Records that a donation was refunded through CHIP.
+	 *
+	 * Written as soon as CHIP returns the refund, before the donation status
+	 * changes, so a request that dies between the two still leaves the flag
+	 * behind. give_update_payment_meta() is used because the guard reads the
+	 * flag through give_get_payment_meta(), and the two must resolve to the
+	 * same storage on every GiveWP version.
+	 *
+	 * The flag is never cleared: a donation moved back to Complete stays refused
+	 * by both refund paths, because the money has already left. Clear it by hand
+	 * if a refund is genuinely reversed.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return void
+	 */
+	public static function mark_donation_refunded( $donation_id ) {
+		give_update_payment_meta( $donation_id, 'chip_is_refunded', 1 );
+	}
+
+	/**
 	 * Returns the `due` timestamp for a purchase, or null when it is disabled.
 	 *
 	 * The merchant disables the due limit by clearing the timing field, which
