@@ -160,6 +160,15 @@ class Chip_Givewp_Purchase {
 		$donation_amount = ! empty( $payment_data['price'] ) ? $payment_data['price'] : 0;
 		$currency        = give_get_currency( $form_id, $payment_data );
 
+		// The merchant disabled CHIP for this form. The gateway list already
+		// hides it, but that list is a filter: a posted give-gateway must not be
+		// enough to create a CHIP payment for a form that turns it off.
+		if ( Chip_Givewp_Helper::is_chip_disabled_for_form( $form_id ) ) {
+			Chip_Givewp_Helper::log( $form_id, LogType::ERROR, __( 'CHIP is disabled for this donation form.', 'chip-for-givewp' ), $payment_data );
+
+			give_send_back_to_checkout( '?payment-mode=chip' );
+		}
+
 		if ( $donation_amount < 1 ) {
 
 			/* translators: Donation Amount */

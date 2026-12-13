@@ -124,6 +124,39 @@ class Chip_Givewp_Helper {
 	}
 
 	/**
+	 * Reports whether the merchant disabled CHIP for one form.
+	 *
+	 * The per-form selector is `_give_customize_chip_donations`: `global` uses the
+	 * site settings, `enabled` overrides them, and `disabled` means CHIP must not
+	 * be offered for that form at all.
+	 *
+	 * @param int $form_id Form id.
+	 * @return bool
+	 */
+	public static function is_chip_disabled_for_form( $form_id ) {
+		return 'disabled' === give_get_meta( $form_id, '_give_customize_chip_donations', true, 'global' );
+	}
+
+	/**
+	 * Reports whether the current admin request is the donation form builder.
+	 *
+	 * The form builder has to list CHIP even for a form that disables it,
+	 * otherwise the merchant cannot switch it back on. The check reads the
+	 * screen, not the request URI.
+	 *
+	 * @return bool
+	 */
+	public static function is_form_builder_screen() {
+		if ( ! is_admin() || ! function_exists( 'get_current_screen' ) ) {
+			return false;
+		}
+
+		$screen = get_current_screen();
+
+		return $screen && isset( $screen->id ) && 'give_forms' === $screen->id;
+	}
+
+	/**
 	 * Returns the `due` timestamp for a purchase, or null when it is disabled.
 	 *
 	 * The merchant disables the due limit by clearing the timing field, which
