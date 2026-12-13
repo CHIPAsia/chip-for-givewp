@@ -149,10 +149,10 @@ class Chip_Givewp {
 	 * configuration the merchant disabled.
 	 *
 	 * @param array $gateway_list Available gateways.
-	 * @param int   $form_id      Form ID.
+	 * @param int   $form_id      Form ID, when the caller passes one.
 	 * @return array
 	 */
-	public function filter_gateway( $gateway_list, $form_id ) {
+	public function filter_gateway( $gateway_list, $form_id = 0 ) {
 		if ( ! $form_id ) {
 			return $gateway_list;
 		}
