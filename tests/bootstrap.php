@@ -142,6 +142,18 @@ function namespace_stub_logtype() {
 
 // WordPress is not loaded in the test environment, so absint() - used by the
 // due-timing resolver - must be stubbed for the helper to be loadable.
+// WordPress is not loaded, and Chip_Givewp_Listener::payload_matches_purchase()
+// normalises ids with sanitize_key().
+if ( ! function_exists( 'sanitize_key' ) ) {
+	/**
+	 * @param string $key Value to normalise.
+	 * @return string
+	 */
+	function sanitize_key( $key ) {
+		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+	}
+}
+
 if ( ! function_exists( 'absint' ) ) {
 	/**
 	 * @param mixed $value Value to cast.
