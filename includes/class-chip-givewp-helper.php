@@ -28,7 +28,16 @@ class Chip_Givewp_Helper {
 		if ( empty( $prefix ) ) {
 			return give_get_option( $column );
 		}
-		return give_get_meta( $form_id, $prefix . $column, true );
+
+		$value = give_get_meta( $form_id, $prefix . $column, true );
+
+		// Only the two keys can be encrypted, so only they are looked at; the
+		// global keys are decrypted by the give_get_option_{key} filter.
+		if ( ! in_array( $column, Chip_Givewp_Secrets::KEYS, true ) ) {
+			return $value;
+		}
+
+		return Chip_Givewp_Secrets::decrypt( $value, $prefix . $column );
 	}
 
 	/**
