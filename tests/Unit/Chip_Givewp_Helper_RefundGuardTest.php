@@ -112,4 +112,29 @@ class Chip_Givewp_Helper_RefundGuardTest extends TestCase {
 
 		$this->assertSame( array( 42, 'chip_is_refunded', 1 ), $captured );
 	}
+
+	/**
+	 * The lock is taken through MySQL, and only "1" counts as acquired.
+	 */
+	public function test_lock_is_acquired_only_when_mysql_answers_one(): void {
+		$original = isset( $GLOBALS['wpdb'] ) ? $GLOBALS['wpdb'] : null;
+
+		$wpdb = \Mockery::mock( 'wpdb' );
+		$wpdb->shouldReceive( 'prepare' )->andReturn( 'SELECT GET_LOCK(...)' );
+		$wpdb->shouldReceive( 'get_var' )->andReturnUsing(
+			static function () use ( &$answer ) {
+				return $answer;
+			}
+		);
+
+		$GLOBALS['wpdb'] = $wpdb;
+
+		$answer = '1';
+		$this->assertTrue( Chip_Givewp_Helper::acquire_donation_lock( 42, 'refund' ) );
+
+		$answer = '0';
+		$this->assertFalse( Chip_Givewp_Helper::acquire_donation_lock( 42, 'refund' ) );
+
+		$GLOBALS['wpdb'] = $original;
+	}
 }

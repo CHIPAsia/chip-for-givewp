@@ -121,8 +121,32 @@ class Chip_Givewp_Refund_Button {
 			wp_die( esc_html__( 'Donation is not in completed state.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
 		}
 
+		// The same eligibility the button renderer applies, so a hand-made
+		// request cannot refund a donation this plugin does not own.
+		if ( ! in_array( give_get_payment_gateway( $donation_id ), array( 'chip', 'chip_block' ), true ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Refund rejected: donation is not a CHIP donation.', 'chip-for-givewp' ) );
+			wp_die( esc_html__( 'This donation was not paid through CHIP.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
+		}
+
+		$transaction_id = give_get_meta( $donation_id, '_give_payment_transaction_id', true );
+
+		if ( ! $transaction_id ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Refund rejected: no CHIP transaction id is stored for the donation.', 'chip-for-givewp' ) );
+			wp_die( esc_html__( 'No CHIP transaction is stored for this donation.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
+		}
+
 		if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
 			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
+			wp_die( esc_html__( 'Donation already refunded in CHIP.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
+		}
+
+		if ( ! Chip_Givewp_Helper::acquire_donation_lock( $donation_id, 'refund' ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Refund rejected: another refund of this donation is in progress.', 'chip-for-givewp' ) );
+			wp_die( esc_html__( 'A refund for this donation is already in progress.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 409 ) );
+		}
+
+		// The lock was taken after the check above; check again inside it.
+		if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
 			wp_die( esc_html__( 'Donation already refunded in CHIP.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
 		}
 
@@ -136,7 +160,7 @@ class Chip_Givewp_Refund_Button {
 
 		$secret_key = give_is_test_mode() ? Chip_Givewp_Helper::get_fields( $form_id, 'chip-test-secret-key', $prefix ) : Chip_Givewp_Helper::get_fields( $form_id, 'chip-secret-key', $prefix );
 		$brand_id   = Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix );
-		$payment_id = give_get_meta( $donation_id, '_give_payment_transaction_id', true );
+		$payment_id = $transaction_id;
 
 		$chip    = Chip_Givewp_API::get_instance( $secret_key, $brand_id );
 		$payment = $chip->refund_payment( $payment_id );
@@ -153,6 +177,8 @@ class Chip_Givewp_Refund_Button {
 		Chip_Givewp_Helper::mark_donation_refunded( $donation_id );
 
 		give_update_payment_status( $donation_id, 'refunded' );
+
+		Chip_Givewp_Helper::release_donation_lock( $donation_id, 'refund' );
 
 		$note_id = Give()->comment->db->add(
 			array(

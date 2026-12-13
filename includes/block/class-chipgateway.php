@@ -299,15 +299,27 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 		$donation_id = $donation->id;
 		$payment_id  = $donation->gatewayTransactionId;
 
-		// Refund initiated note.
-		/* translators: 1: CHIP Transaction ID */
-		give_insert_payment_note( $donation_id, sprintf( __( 'Refund initiated for CHIP transaction ID: %1$s', 'chip-for-givewp' ), $payment_id ) );
+		$locked = false;
 
 		try {
-			// If already refunded.
+			// If already refunded, or another refund of this donation is running.
 			if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
 				throw new Exception( __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
 			}
+
+			if ( ! Chip_Givewp_Helper::acquire_donation_lock( $donation_id, 'refund' ) ) {
+				throw new Exception( __( 'A refund for this donation is already in progress.', 'chip-for-givewp' ) );
+			}
+
+			$locked = true;
+
+			// The lock was taken after the check above; check again inside it.
+			if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
+				throw new Exception( __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
+			}
+
+			/* translators: 1: CHIP Transaction ID */
+			give_insert_payment_note( $donation_id, sprintf( __( 'Refund initiated for CHIP transaction ID: %1$s', 'chip-for-givewp' ), $payment_id ) );
 
 			$form_id       = give_get_payment_form_id( $donation_id );
 			$customization = give_get_meta( $form_id, '_give_customize_chip_donations', true );
@@ -356,6 +368,10 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 		} catch ( \Exception $e ) {
 			$message = $e->getMessage();
 			throw new Exception( esc_html( $message ) );
+		} finally {
+			if ( $locked ) {
+				Chip_Givewp_Helper::release_donation_lock( $donation_id, 'refund' );
+			}
 		}
 
 		give_get_payment_note_html( $note_id );
