@@ -48,23 +48,29 @@ class Chip_Givewp_Helper {
 	 * anonymous client grows the log table one request at a time and buries the
 	 * entries an operator reads after an incident.
 	 *
-	 * @param string $key     Key the window is scoped to.
-	 * @param string $type    Log type.
-	 * @param string $message Message.
-	 * @param array  $context Context.
-	 * @param int    $ttl     Window in seconds.
+	 * @param int|null $form_id Donation or form id the entry is about.
+	 * @param string   $key     Key the window is scoped to.
+	 * @param string   $type    Log type.
+	 * @param string   $message Message.
+	 * @param array    $context Context.
+	 * @param int      $ttl     Window in seconds.
 	 * @return int|null Log id when written, null when suppressed.
 	 */
-	public static function log_throttled( $key, $type, $message, $context = array(), $ttl = 300 ) {
+	public static function log_throttled( $form_id, $key, $type, $message, $context = array(), $ttl = 300 ) {
 		$transient = 'chip_givewp_log_' . md5( (string) $key );
 
 		if ( get_transient( $transient ) ) {
 			return null;
 		}
 
-		set_transient( $transient, 1, absint( $ttl ) );
+		/*
+		 * Two simultaneous requests can both pass the check above; the window is
+		 * best-effort by design, and a duplicate row is cheaper than a lock. The
+		 * floor keeps a caller from creating an option that never expires.
+		 */
+		set_transient( $transient, 1, max( 1, absint( $ttl ) ) );
 
-		return self::log( null, $type, $message, $context );
+		return self::log( $form_id, $type, $message, $context );
 	}
 
 	/**
