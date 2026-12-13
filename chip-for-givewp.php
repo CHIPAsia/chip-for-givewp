@@ -54,6 +54,8 @@ class Chip_Givewp {
 		$this->includes();
 		$this->add_filters();
 		$this->add_actions();
+
+		Chip_Givewp_Secrets::register();
 	}
 
 	/**
@@ -70,6 +72,7 @@ class Chip_Givewp {
 	public function includes() {
 		$includes_dir = plugin_dir_path( GWP_CHIP_FILE ) . 'includes/';
 		include $includes_dir . 'class-chip-givewp-api.php';
+		include $includes_dir . 'class-chip-givewp-secrets.php';
 		include $includes_dir . 'class-chip-givewp-helper.php';
 
 		if ( is_admin() ) {

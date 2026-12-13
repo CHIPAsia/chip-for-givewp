@@ -65,6 +65,7 @@
 		<properties>
 			<property name="custom_capabilities" type="array">
 				<element value="edit_give_payments"/>
+				<element value="manage_give_settings"/>
 			</property>
 		</properties>
 	</rule>

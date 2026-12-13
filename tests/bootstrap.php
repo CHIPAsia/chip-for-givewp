@@ -128,8 +128,47 @@ if ( ! function_exists( 'absint' ) ) {
 	}
 }
 
+// Stub for GiveWP's encryption class. GiveWP ships it from 4.21.0.1 and it is
+// not installed in the test environment, so Chip_Givewp_Secrets::is_encryption_enabled()
+// would always report "unsupported" and the encryption path would never run
+// under test. The stub keeps the real contract: a prefix, a context binding and
+// a null result when the context does not match.
+if ( ! class_exists( 'Give\\Framework\\Support\\Encryption' ) ) {
+	eval(
+		'namespace Give\Framework\Support;
+		final class Encryption {
+			const PREFIX = "give_encrypted_v1:";
+			public static $enabled = true;
+			public static function isEnabled(): bool {
+				return self::$enabled;
+			}
+			public static function isEncrypted( $value ): bool {
+				return is_string( $value ) && 0 === strpos( $value, self::PREFIX );
+			}
+			public static function encrypt( string $value, string $context ): ?string {
+				return self::PREFIX . base64_encode( $context . "|" . $value );
+			}
+			public static function decrypt( string $value, string $context ): ?string {
+				if ( ! self::isEncrypted( $value ) ) {
+					return null;
+				}
+				$decoded = base64_decode( substr( $value, strlen( self::PREFIX ) ), true );
+				if ( false === $decoded ) {
+					return null;
+				}
+				$parts = explode( "|", $decoded, 2 );
+				if ( 2 !== count( $parts ) || $parts[0] !== $context ) {
+					return null;
+				}
+				return $parts[1];
+			}
+		}'
+	);
+}
+
 // Load plugin files
 require_once GWP_CHIP_PLUGIN_PATH . 'includes/class-chip-givewp-api.php';
+require_once GWP_CHIP_PLUGIN_PATH . 'includes/class-chip-givewp-secrets.php';
 require_once GWP_CHIP_PLUGIN_PATH . 'includes/class-chip-givewp-helper.php';
 require_once GWP_CHIP_PLUGIN_PATH . 'includes/class-chip-givewp-listener.php';
 require_once GWP_CHIP_PLUGIN_PATH . 'includes/class-chip-givewp-purchase.php';
