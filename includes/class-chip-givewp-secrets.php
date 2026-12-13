@@ -42,6 +42,27 @@ class Chip_Givewp_Secrets {
 	const KEYS = array( 'chip-secret-key', 'chip-test-secret-key' );
 
 	/**
+	 * Gateway ids this plugin registers, used to hide a gateway whose key cannot be read.
+	 *
+	 * @var string[]
+	 */
+	const GATEWAYS = array( 'chip', 'chip_block' );
+
+	/**
+	 * Transient that throttles the "cannot be decrypted" log entry.
+	 *
+	 * @var string
+	 */
+	const FAILURE_TRANSIENT = 'chip_givewp_unreadable_key_logged';
+
+	/**
+	 * Cached answer of has_unreadable_key() for this request.
+	 *
+	 * @var bool|null
+	 */
+	private static $has_unreadable_key;
+
+	/**
 	 * Option that records that the stored keys were already migrated.
 	 *
 	 * @var string
@@ -84,6 +105,29 @@ class Chip_Givewp_Secrets {
 
 		add_action( 'admin_init', array( __CLASS__, 'migrate_stored_keys' ) );
 		add_action( 'admin_notices', array( __CLASS__, 'unreadable_notice' ) );
+		add_filter( 'give_enabled_payment_gateways', array( __CLASS__, 'hide_gateways_when_unreadable' ) );
+	}
+
+	/**
+	 * Removes the CHIP gateways from the checkout when a stored key cannot be read.
+	 *
+	 * GiveWP does the same for Stripe: without a usable key the gateway can only
+	 * fail after the donor has committed, so it is not offered. The admin notice
+	 * tells the merchant why.
+	 *
+	 * @param mixed $gateways Enabled gateways.
+	 * @return mixed
+	 */
+	public static function hide_gateways_when_unreadable( $gateways ) {
+		if ( ! is_array( $gateways ) || ! self::has_unreadable_key() ) {
+			return $gateways;
+		}
+
+		foreach ( self::GATEWAYS as $gateway ) {
+			unset( $gateways[ $gateway ] );
+		}
+
+		return $gateways;
 	}
 
 	/**
@@ -181,6 +225,14 @@ class Chip_Givewp_Secrets {
 
 			if ( is_string( $encrypted ) && '' !== $encrypted ) {
 				$value[ $key ] = $encrypted;
+				continue;
+			}
+
+			// encrypt() returns null when it cannot produce a value that decrypts
+			// back; the key is then stored as typed, and that is worth saying.
+			if ( ! self::$logged_failure ) {
+				self::$logged_failure = true;
+				Chip_Givewp_Helper::log( null, LogType::ERROR, __( 'The CHIP secret key could not be encrypted on this site and was stored in plain text.', 'chip-for-givewp' ) );
 			}
 		}
 
@@ -230,7 +282,12 @@ class Chip_Givewp_Secrets {
 
 		if ( ! self::$logged_failure ) {
 			self::$logged_failure = true;
-			Chip_Givewp_Helper::log( null, LogType::ERROR, __( 'The stored CHIP secret key cannot be decrypted. Enter the key again in GiveWP Settings → Gateways → CHIP.', 'chip-for-givewp' ) );
+
+			// One entry per five minutes, not one per donor attempt or page view.
+			if ( ! get_transient( self::FAILURE_TRANSIENT ) ) {
+				set_transient( self::FAILURE_TRANSIENT, 1, 5 * MINUTE_IN_SECONDS );
+				Chip_Givewp_Helper::log( null, LogType::ERROR, __( 'The stored CHIP secret key cannot be decrypted. Enter the key again in GiveWP Settings → Gateways → CHIP.', 'chip-for-givewp' ) );
+			}
 		}
 
 		return '';
@@ -280,7 +337,7 @@ class Chip_Givewp_Secrets {
 			update_option( 'give_settings', $encrypted_settings, false );
 		}
 
-		update_option( self::MIGRATED_OPTION, '1', false );
+		update_option( self::MIGRATED_OPTION, '1' );
 	}
 
 	/**
@@ -289,10 +346,15 @@ class Chip_Givewp_Secrets {
 	 * @return bool
 	 */
 	public static function has_unreadable_key() {
-		$settings = get_option( 'give_settings', null );
+		if ( null !== self::$has_unreadable_key ) {
+			return self::$has_unreadable_key;
+		}
+
+		self::$has_unreadable_key = false;
+		$settings                 = get_option( 'give_settings', null );
 
 		if ( ! is_array( $settings ) ) {
-			return false;
+			return self::$has_unreadable_key;
 		}
 
 		foreach ( self::KEYS as $key ) {
@@ -303,6 +365,8 @@ class Chip_Givewp_Secrets {
 			$plaintext = call_user_func( array( self::ENCRYPTION_CLASS, 'decrypt' ), $settings[ $key ], $key );
 
 			if ( ! is_string( $plaintext ) ) {
+				self::$has_unreadable_key = true;
+
 				return true;
 			}
 		}

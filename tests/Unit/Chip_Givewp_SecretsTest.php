@@ -28,6 +28,12 @@ class Chip_Givewp_SecretsTest extends TestCase {
 		WP_Mock::setUp();
 
 		Encryption::$enabled = true;
+
+		// has_unreadable_key() memoises per request; reset it between tests.
+		$ref  = new \ReflectionClass( Chip_Givewp_Secrets::class );
+		$prop = $ref->getProperty( 'has_unreadable_key' );
+		$prop->setAccessible( true );
+		$prop->setValue( null, null );
 	}
 
 	/**
@@ -173,6 +179,50 @@ class Chip_Givewp_SecretsTest extends TestCase {
 		);
 
 		$this->assertSame( '', $settings['chip-secret-key'] );
+	}
+
+	/**
+	 * A gateway whose key cannot be read is not offered at checkout.
+	 */
+	public function test_gateways_are_hidden_when_the_key_cannot_be_read(): void {
+		WP_Mock::userFunction(
+			'get_option',
+			array(
+				'args'   => array( 'give_settings', null ),
+				'return' => array(
+					'chip-secret-key' => Encryption::encrypt( 'live_secret_value', 'chip-test-secret-key' ),
+				),
+			)
+		);
+
+		$gateways = array(
+			'chip'       => array( 'admin_label' => 'CHIP' ),
+			'chip_block' => array( 'admin_label' => 'CHIP' ),
+			'manual'     => array( 'admin_label' => 'Manual' ),
+		);
+
+		$filtered = Chip_Givewp_Secrets::hide_gateways_when_unreadable( $gateways );
+
+		$this->assertArrayNotHasKey( 'chip', $filtered );
+		$this->assertArrayNotHasKey( 'chip_block', $filtered );
+		$this->assertArrayHasKey( 'manual', $filtered );
+	}
+
+	/**
+	 * Readable keys leave the gateway list alone.
+	 */
+	public function test_gateways_are_kept_when_the_key_opens(): void {
+		WP_Mock::userFunction(
+			'get_option',
+			array(
+				'args'   => array( 'give_settings', null ),
+				'return' => array( 'chip-secret-key' => 'plain_live_value' ),
+			)
+		);
+
+		$gateways = array( 'chip' => array( 'admin_label' => 'CHIP' ) );
+
+		$this->assertSame( $gateways, Chip_Givewp_Secrets::hide_gateways_when_unreadable( $gateways ) );
 	}
 
 	/**

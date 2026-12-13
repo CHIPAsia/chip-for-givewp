@@ -69,6 +69,30 @@ if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
 	define( 'HOUR_IN_SECONDS', 3600 );
 }
 
+// Transient stubs: Chip_Givewp_Secrets::decrypt() throttles its failure log with
+// one, and WordPress is not loaded here.
+if ( ! function_exists( 'get_transient' ) ) {
+	/**
+	 * @param string $name Transient name.
+	 * @return bool
+	 */
+	function get_transient( $name ) {
+		return false;
+	}
+}
+
+if ( ! function_exists( 'set_transient' ) ) {
+	/**
+	 * @param string $name  Transient name.
+	 * @param mixed  $value Value.
+	 * @param int    $ttl   TTL.
+	 * @return bool
+	 */
+	function set_transient( $name, $value, $ttl = 0 ) {
+		return true;
+	}
+}
+
 // Stubs for GiveWP's logging namespace. GiveWP is not installed in the test
 // environment, and Chip_Givewp_Helper::log() calls these statics on every
 // resolver invocation, so they must exist for the helper to be loadable.
