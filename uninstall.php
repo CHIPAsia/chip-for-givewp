@@ -47,27 +47,33 @@ if ( is_array( $chip_give_settings ) ) {
  * behind on GiveWP 4.x. Both tables are cleaned: postmeta for installs that
  * still hold them there, give_formmeta for the current layout.
  */
-$chip_meta_keys   = array( '_give_chip-secret-key', '_give_chip-test-secret-key' );
-$chip_meta_tables = array(
-	$wpdb->postmeta,
-	$wpdb->prefix . 'give_formmeta',
+$chip_meta_keys = array( '_give_chip-secret-key', '_give_chip-test-secret-key' );
+
+// postmeta: where older GiveWP versions kept the per-form values.
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup; no cache entry to invalidate.
+$wpdb->query(
+	$wpdb->prepare(
+		"DELETE FROM {$wpdb->postmeta} WHERE meta_key IN (%s,%s)",
+		$chip_meta_keys[0],
+		$chip_meta_keys[1]
+	)
 );
 
-foreach ( $chip_meta_tables as $chip_meta_table ) {
+// give_formmeta: where GiveWP 4.x keeps them, when the table exists.
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup; no cache entry to invalidate.
+$chip_formmeta_exists = $wpdb->get_var(
+	$wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'give_formmeta' )
+);
+
+if ( $wpdb->prefix . 'give_formmeta' === $chip_formmeta_exists ) {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup; no cache entry to invalidate.
-	$chip_table_exists = $wpdb->get_var(
-		$wpdb->prepare( 'SHOW TABLES LIKE %s', $chip_meta_table )
+	$wpdb->query(
+		$wpdb->prepare(
+			"DELETE FROM {$wpdb->prefix}give_formmeta WHERE meta_key IN (%s,%s)",
+			$chip_meta_keys[0],
+			$chip_meta_keys[1]
+		)
 	);
-
-	if ( $chip_table_exists !== $chip_meta_table ) {
-		continue;
-	}
-
-	$chip_placeholders = implode( ',', array_fill( 0, count( $chip_meta_keys ), '%s' ) );
-	$chip_delete_sql   = 'DELETE FROM ' . $chip_meta_table . ' WHERE meta_key IN (' . $chip_placeholders . ')';
-
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Statement is built from a $wpdb table name plus %s placeholders, then prepared.
-	$wpdb->query( $wpdb->prepare( $chip_delete_sql, $chip_meta_keys ) );
 }
 
 /*
