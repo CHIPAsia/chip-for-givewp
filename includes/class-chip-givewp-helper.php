@@ -233,6 +233,18 @@ class Chip_Givewp_Helper {
 	 * @return int|null Log ID.
 	 */
 	public static function log( $form_id, $type, $message, $context = array() ) {
+		/*
+		 * The id of the donation or form goes in the context, not in the `id`
+		 * key: GiveWP reads `id` as the id of the log row itself, and saves an
+		 * existing row with an UPDATE, so a log entry that carried one silently
+		 * overwrote an unrelated row or wrote nothing at all when that id was
+		 * free. That is why entries such as the redirect rejections never showed
+		 * up under Tools → Logs.
+		 */
+		if ( null !== $form_id && '' !== $form_id ) {
+			$context = array_merge( array( 'donation_or_form_id' => $form_id ), is_array( $context ) ? $context : array() );
+		}
+
 		$log = Log::makeFromArray(
 			array(
 				'type'     => $type,
@@ -240,7 +252,6 @@ class Chip_Givewp_Helper {
 				'category' => LogCategory::PAYMENT,
 				'source'   => 'CHIP for GiveWP version ' . GWP_CHIP_MODULE_VERSION,
 				'context'  => $context,
-				'id'       => $form_id,
 			)
 		);
 
