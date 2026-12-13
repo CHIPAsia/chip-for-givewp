@@ -121,6 +121,11 @@ class Chip_Givewp_Refund_Button {
 			wp_die( esc_html__( 'Donation is not in completed state.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
 		}
 
+		if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
+			wp_die( esc_html__( 'Donation already refunded in CHIP.', 'chip-for-givewp' ), esc_html__( 'Error', 'chip-for-givewp' ), array( 'response' => 403 ) );
+		}
+
 		$form_id       = give_get_payment_form_id( $donation_id );
 		$customization = give_get_meta( $form_id, '_give_customize_chip_donations', true );
 
@@ -144,6 +149,8 @@ class Chip_Givewp_Refund_Button {
 		}
 
 		Chip_Givewp_Helper::log( $donation_id, LogType::HTTP, __( 'Payment refunded.', 'chip-for-givewp' ), $payment );
+
+		Chip_Givewp_Helper::mark_donation_refunded( $donation_id );
 
 		give_update_payment_status( $donation_id, 'refunded' );
 

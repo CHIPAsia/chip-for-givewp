@@ -304,8 +304,10 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 		give_insert_payment_note( $donation_id, sprintf( __( 'Refund initiated for CHIP transaction ID: %1$s', 'chip-for-givewp' ), $payment_id ) );
 
 		try {
-			// Get meta key.
-			$chip_is_refunded = give_get_payment_meta( $donation_id, 'chip_is_refunded', true );
+			// If already refunded.
+			if ( Chip_Givewp_Helper::is_donation_refunded( $donation_id ) ) {
+				throw new Exception( __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
+			}
 
 			$form_id       = give_get_payment_form_id( $donation_id );
 			$customization = give_get_meta( $form_id, '_give_customize_chip_donations', true );
@@ -317,11 +319,6 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 
 			$secret_key = give_is_test_mode() ? Chip_Givewp_Helper::get_fields( $form_id, 'chip-test-secret-key', $prefix ) : Chip_Givewp_Helper::get_fields( $form_id, 'chip-secret-key', $prefix );
 			$brand_id   = Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix );
-
-			// If already refunded.
-			if ( 1 === (int) $chip_is_refunded ) {
-				throw new Exception( __( 'Donation already refunded in CHIP.', 'chip-for-givewp' ) );
-			}
 
 			// Instantiate Chip_Givewp_API.
 			$chip = Chip_Givewp_API::get_instance( $secret_key, $brand_id );
@@ -338,6 +335,8 @@ class ChipGateway extends PaymentGateway implements PaymentGatewayRefundable {
 			}
 
 			Chip_Givewp_Helper::log( $donation_id, LogType::HTTP, __( 'Payment refunded.', 'chip-for-givewp' ), $payment );
+
+			Chip_Givewp_Helper::mark_donation_refunded( $donation_id );
 
 			give_update_payment_status( $donation_id, 'refunded' );
 

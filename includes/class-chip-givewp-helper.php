@@ -32,6 +32,42 @@ class Chip_Givewp_Helper {
 	}
 
 	/**
+	 * Reports whether a donation was already refunded through CHIP.
+	 *
+	 * Two records can answer: the donation status, which GiveWP sets on every
+	 * refund, and the `chip_is_refunded` flag, which the two refund paths write.
+	 * The status is checked as well because donations refunded before the flag
+	 * existed carry no flag, and calling the CHIP refund API twice is what the
+	 * guard exists to prevent.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return bool
+	 */
+	public static function is_donation_refunded( $donation_id ) {
+		if ( 'refunded' === give_get_payment_status( $donation_id ) ) {
+			return true;
+		}
+
+		return 1 === (int) give_get_payment_meta( $donation_id, 'chip_is_refunded', true );
+	}
+
+	/**
+	 * Records that a donation was refunded through CHIP.
+	 *
+	 * Written as soon as CHIP returns the refund, before the donation status
+	 * changes, so a request that dies between the two still leaves the flag
+	 * behind. give_update_payment_meta() is used because the guard reads the
+	 * flag through give_get_payment_meta(), and the two must resolve to the
+	 * same storage on every GiveWP version.
+	 *
+	 * @param int $donation_id Donation id.
+	 * @return void
+	 */
+	public static function mark_donation_refunded( $donation_id ) {
+		give_update_payment_meta( $donation_id, 'chip_is_refunded', 1 );
+	}
+
+	/**
 	 * Returns the `due` timestamp for a purchase, or null when it is disabled.
 	 *
 	 * The merchant disables the due limit by clearing the timing field, which
