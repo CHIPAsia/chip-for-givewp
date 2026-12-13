@@ -130,11 +130,16 @@ class Chip_Givewp_Listener {
 	 * leave the donor on a blank page with a 200 status. The default handler
 	 * renders the message and sends the 403.
 	 *
+	 * @param string|null $message Message for the donor.
 	 * @return void
 	 */
-	private function reject_redirect() {
+	private function reject_redirect( $message = null ) {
+		if ( null === $message ) {
+			$message = __( 'This payment link is no longer valid. Please return to the donation form to start a new donation.', 'chip-for-givewp' );
+		}
+
 		wp_die(
-			esc_html__( 'This payment link is no longer valid. Please return to the donation form to start a new donation.', 'chip-for-givewp' ),
+			esc_html( $message ),
 			esc_html__( 'Payment link expired', 'chip-for-givewp' ),
 			array( 'response' => 403 )
 		);
@@ -210,6 +215,29 @@ class Chip_Givewp_Listener {
 	}
 
 	/**
+	 * Reports whether a cancel redirect may mark the donation cancelled.
+	 *
+	 * The four conditions are the ones the handler checks one by one, with a
+	 * distinct log entry each; this predicate is the final gate before the
+	 * status write, so a change in any condition cannot reach the write.
+	 *
+	 * @param int        $donation_id Donation id.
+	 * @param array|null $payment     CHIP purchase from get_payment().
+	 * @return bool
+	 */
+	public static function should_cancel( $donation_id, $payment ) {
+		if ( give_is_payment_complete( $donation_id ) || 'refunded' === give_get_payment_status( $donation_id ) ) {
+			return false;
+		}
+
+		if ( ! is_array( $payment ) || empty( $payment['id'] ) ) {
+			return false;
+		}
+
+		return ! ( isset( $payment['status'] ) && 'paid' === $payment['status'] );
+	}
+
+	/**
 	 * Records a donor-initiated cancellation, after the payment is verified.
 	 *
 	 * The redirect passphrase is public, so this method trusts only the CHIP
@@ -254,8 +282,36 @@ class Chip_Givewp_Listener {
 			return;
 		}
 
+		/*
+		 * The same per-donation lock the paid path uses. Between the get_payment()
+		 * read above and the write below the payment can complete and the
+		 * callback can publish the donation; without the lock this cancel would
+		 * then overwrite a paid donation.
+		 */
+		$lock_result = $GLOBALS['wpdb']->get_var(
+			"SELECT GET_LOCK('gwp_chip_payment_$donation_id', 15);"
+		);
+
+		if ( 1 !== (int) $lock_result ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: could not acquire the donation lock', 'chip-for-givewp' ) );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
+			return;
+		}
+
+		// Re-read inside the lock: the payment may have completed while waiting.
+		$payment = $chip->get_payment( $payment_id );
+
+		if ( ! self::should_cancel( $donation_id, $payment ) ) {
+			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: the donation changed while the lock was taken', 'chip-for-givewp' ), $payment );
+			$GLOBALS['wpdb']->get_results( "SELECT RELEASE_LOCK('gwp_chip_payment_$donation_id');" );
+			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, give_is_payment_complete( $donation_id ) );
+			return;
+		}
+
 		Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Donor cancelled the payment on CHIP checkout', 'chip-for-givewp' ) );
 		give_update_payment_status( $donation_id, 'cancelled' );
+
+		$GLOBALS['wpdb']->get_results( "SELECT RELEASE_LOCK('gwp_chip_payment_$donation_id');" );
 
 		$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
 	}
@@ -326,7 +382,7 @@ class Chip_Givewp_Listener {
 
 		if ( ! in_array( $payment_gateway, array( 'chip', 'chip_block' ), true ) ) {
 			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Processing halted as payment gateway is not chip', 'chip-for-givewp' ) );
-			exit;
+			$this->reject_redirect( __( 'This payment link does not belong to this gateway.', 'chip-for-givewp' ) );
 		}
 
 		// User explicitly cancelled on CHIP checkout page.

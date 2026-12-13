@@ -117,7 +117,7 @@ class Chip_Givewp_Listener_RedirectTest extends TestCase {
 	}
 
 	/**
-	 * A signature minted for another donation or another status is refused.
+	 * A signature minted for another donation is refused.
 	 */
 	public function test_signature_for_another_donation_is_refused(): void {
 		$this->mock_signature_inputs( 2 );
@@ -160,26 +160,13 @@ class Chip_Givewp_Listener_RedirectTest extends TestCase {
 			)
 		);
 
-		parse_str( (string) wp_parse_url_query( $url ), $query );
+		$parts = parse_url( $url );
+		parse_str( isset( $parts['query'] ) ? $parts['query'] : '', $query );
 
 		$this->assertArrayHasKey( 'sig', $query, 'the redirect URL must carry a signature' );
 		$this->assertSame(
 			Chip_Givewp_Listener::get_redirect_signature( 42, 'cancel' ),
 			$query['sig']
 		);
-	}
-}
-
-if ( ! function_exists( __NAMESPACE__ . '\\wp_parse_url_query' ) ) {
-	/**
-	 * Returns the query component of a URL, without WordPress.
-	 *
-	 * @param string $url URL to parse.
-	 * @return string
-	 */
-	function wp_parse_url_query( $url ) {
-		$parts = parse_url( $url );
-
-		return isset( $parts['query'] ) ? $parts['query'] : '';
 	}
 }
