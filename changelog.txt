@@ -1,5 +1,10 @@
 == Changelog ==
 
+= 1.4.7 - 2026-12-13 =
+* Security - A payment failure status is now written only from a signed redirect or a verified callback. An unsigned request still checks the payment and sends the donor on, but it no longer marks a pending donation as failed, so the failed hooks, emails and statistics cannot be triggered by a guessed donation id.
+* Fixed - A donation cancelled by the donor and then paid is marked paid again, instead of staying cancelled with the money taken. Refunded donations stay refunded.
+* Security - The callback passphrase is generated from a random source and compared in constant time. Existing passphrases are kept so callbacks for purchases already created keep working.
+
 = 1.4.6 - 2026-12-13 =
 * Security - A payment confirmation replayed after a refund no longer puts a refunded or cancelled donation back to paid: the donation is published only from a pending, processing or failed state.
 * Security - When a payment completes while a failure request is being processed, the donation is now recorded as paid instead of failed, because the purchase is read from CHIP again inside the per-donation lock before the status is written.
