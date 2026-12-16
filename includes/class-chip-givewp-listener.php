@@ -49,6 +49,25 @@ class Chip_Givewp_Listener {
 	}
 
 	/**
+	 * Generates the shared callback passphrase for a site that has none yet.
+	 *
+	 * The old value was md5( site_url() . time() ), which is predictable from the
+	 * site URL and the second the first purchase was created. The passphrase is
+	 * not the guard for a status write (the X-Signature is), but it should still
+	 * not be guessable. Stored values are left alone so callbacks already handed
+	 * to CHIP keep working.
+	 *
+	 * @return string
+	 */
+	private static function generate_passphrase() {
+		try {
+			return bin2hex( random_bytes( 16 ) );
+		} catch ( \Exception $e ) {
+			return wp_generate_password( 32, false, false );
+		}
+	}
+
+	/**
 	 * Builds the callback URL for a donation.
 	 *
 	 * @param array $params Query parameters.
@@ -58,7 +77,7 @@ class Chip_Givewp_Listener {
 
 		$passphrase = get_option( self::CALLBACK_PASSPHRASE, false );
 		if ( ! $passphrase ) {
-			$passphrase = md5( site_url() . time() );
+			$passphrase = self::generate_passphrase();
 			update_option( self::CALLBACK_PASSPHRASE, $passphrase );
 		}
 
@@ -202,7 +221,9 @@ class Chip_Givewp_Listener {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP webhook has no nonce; validated via shared passphrase.
-		if ( $passphrase !== $_GET[ self::CALLBACK_KEY ] ) {
+		$provided = isset( $_GET[ self::CALLBACK_KEY ] ) ? sanitize_text_field( wp_unslash( $_GET[ self::CALLBACK_KEY ] ) ) : '';
+
+		if ( ! is_string( $passphrase ) || '' === $provided || ! hash_equals( (string) $passphrase, $provided ) ) {
 			/* translators: 1: Callback failed */
 			Chip_Givewp_Helper::log_throttled( null, 'callback_bad_passphrase', LogType::NOTICE, __( 'Callback failed due to invalid passphrase: %1$s', 'chip-for-givewp' ) );
 			return;
@@ -263,7 +284,12 @@ class Chip_Givewp_Listener {
 	 * @return bool
 	 */
 	public static function should_publish( $donation_id ) {
-		return in_array( give_get_payment_status( $donation_id ), array( 'pending', 'processing', 'failed' ), true );
+		/*
+		 * `cancelled` is allowed on purpose: a donor who used the cancel link and
+		 * then completed the payment has still paid, and the record has to say so.
+		 * `refunded` is not: that money has gone back.
+		 */
+		return in_array( give_get_payment_status( $donation_id ), array( 'pending', 'processing', 'failed', 'cancelled' ), true );
 	}
 
 	/**
@@ -477,6 +503,15 @@ class Chip_Givewp_Listener {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; status is sanitized below.
 		$redirect_status = isset( $_GET['status'] ) ? sanitize_text_field( wp_unslash( $_GET['status'] ) ) : '';
 
+		/*
+		 * Only a redirect carrying the per-donation signature, or a callback whose
+		 * X-Signature verified (set below), may write a failure status.
+		 */
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CHIP redirect has no nonce; sig is sanitized below.
+		$redirect_signature = isset( $_GET['sig'] ) ? sanitize_text_field( wp_unslash( $_GET['sig'] ) ) : '';
+		$signature_is_valid = self::is_redirect_signature_valid( $donation_id, $redirect_status, $redirect_signature );
+		$callback_verified  = false;
+
 		// Resolve the gateway before any status write: an unauthenticated
 		// redirect must never change a donation that this plugin does not own.
 		$payment_gateway = give_get_payment_gateway( $donation_id );
@@ -540,6 +575,8 @@ class Chip_Givewp_Listener {
 			}
 
 			$verified = ( 1 === openssl_verify( $content, $signature, $key, OPENSSL_ALGO_SHA256 ) );
+
+			$callback_verified = ( true === $verified );
 
 			if ( ! $verified ) {
 				$message = __( 'Success callback failed to be processed due to failure in verification. Falling back to API lookup.', 'chip-for-givewp' );
@@ -647,6 +684,19 @@ class Chip_Givewp_Listener {
 					$this->publish_donation( $donation_id, $payment );
 					$this->release_payment_lock_and_redirect( $donation_id, true );
 				}
+			}
+
+			/*
+			 * A failure write is allowed from a redirect that carries the per-donation
+			 * signature, or from a callback whose X-Signature verified. An unsigned
+			 * redirect can still read and redirect, but may not write: otherwise anyone
+			 * who guesses a pending donation id flips it to failed, firing the failed
+			 * hooks and emails and skewing the statistics.
+			 */
+			if ( ! $signature_is_valid && ! $callback_verified ) {
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'failure_not_signed', LogType::NOTICE, __( 'Failure ignored: the request carries no signature for this donation.', 'chip-for-givewp' ), $payment );
+
+				$this->release_payment_lock_and_redirect( $donation_id, give_is_payment_complete( $donation_id ) );
 			}
 
 			if ( ! self::should_fail( $donation_id ) ) {

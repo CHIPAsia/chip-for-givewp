@@ -87,11 +87,12 @@ class Chip_Givewp_Listener_PublishGateTest extends TestCase {
 	}
 
 	/**
-	 * A cancelled donation stays cancelled.
+	 * A donation the donor cancelled becomes paid when the payment completes:
+	 * the donor used the cancel link and still paid, so the record must say so.
 	 */
-	public function test_cancelled_may_not_publish(): void {
+	public function test_cancelled_may_publish(): void {
 		$this->mock_status( 'cancelled' );
 
-		$this->assertFalse( Chip_Givewp_Listener::should_publish( 7 ) );
+		$this->assertTrue( Chip_Givewp_Listener::should_publish( 7 ) );
 	}
 }
