@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 1.4.6
+Stable tag: 1.4.7
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -32,10 +32,10 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 
 == Changelog ==
 
-= 1.4.6 - 2026-12-13 =
-* Security - A payment confirmation replayed after a refund no longer puts a refunded or cancelled donation back to paid: the donation is published only from a pending, processing or failed state.
-* Security - When a payment completes while a failure request is being processed, the donation is now recorded as paid instead of failed, because the purchase is read from CHIP again inside the per-donation lock before the status is written.
-* Fixed - Repeated entries on the redirect and callback paths are throttled per call site instead of per donation, so varying the donation id in a request no longer adds a log row and a cached value each time.
+= 1.4.7 - 2026-12-13 =
+* Security - A payment failure status is now written only from a signed redirect or a verified callback. An unsigned request still checks the payment and sends the donor on, but it no longer marks a pending donation as failed, so the failed hooks, emails and statistics cannot be triggered by a guessed donation id.
+* Fixed - A donation cancelled by the donor and then paid is marked paid again, instead of staying cancelled with the money taken. Refunded donations stay refunded.
+* Security - The callback passphrase is generated from a random source and compared in constant time. Existing passphrases are kept so callbacks for purchases already created keep working.
 
 [See changelog for all versions](https://github.com/CHIPAsia/chip-for-givewp/releases).
 
