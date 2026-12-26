@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 1.4.7
+Stable tag: 1.4.8
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -31,6 +31,11 @@ This plugin will enable your GiveWP site to be integrated with CHIP as documente
 * Give donation page list.
 
 == Changelog ==
+
+= 1.4.8 - 2026-12-26 =
+* Security - Public redirect-path listener log entries are now throttled with fixed per-call-site keys, preventing unauthenticated log-table growth.
+* Security - Public-key and company UID cache misses are rate-limited with a five-minute transient.
+* Changed - Release, plugin-check and deploy workflows pin actions to full commit SHAs with explicit least-privilege permissions.
 
 = 1.4.7 - 2026-12-13 =
 * Security - A payment failure status is now written only from a signed redirect or a verified callback. An unsigned request still checks the payment and sends the donor on, but it no longer marks a pending donation as failed, so the failed hooks, emails and statistics cannot be triggered by a guessed donation id.
