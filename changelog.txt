@@ -1,5 +1,10 @@
 == Changelog ==
 
+= 1.4.8 - 2026-12-26 =
+* Security - Public redirect-path listener log entries are now throttled with fixed per-call-site keys, preventing unauthenticated log-table growth.
+* Security - Public-key and company UID cache misses are rate-limited with a five-minute transient.
+* Changed - Release, plugin-check and deploy workflows pin actions to full commit SHAs with explicit least-privilege permissions.
+
 = 1.4.7 - 2026-12-13 =
 * Security - A payment failure status is now written only from a signed redirect or a verified callback. An unsigned request still checks the payment and sends the donor on, but it no longer marks a pending donation as failed, so the failed hooks, emails and statistics cannot be triggered by a guessed donation id.
 * Fixed - A donation cancelled by the donor and then paid is marked paid again, instead of staying cancelled with the money taken. Refunded donations stay refunded.
