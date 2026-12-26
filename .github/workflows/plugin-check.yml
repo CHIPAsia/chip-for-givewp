@@ -115,7 +115,7 @@ jobs:
         continue-on-error: false
 
   # Tier 3: Plugin Check (needs build artifact)
-  # Uses wordpress/plugin-check-action v1.1.7 (pinned above), which fixes the wp-env
+  # Uses wordpress/plugin-check-action v1.1.7 (pinned below), which fixes the wp-env
   # "Environment not initialized" bug from upstream issue #579
   # (closed via PR #590 — drops the URL-plugin bootstrap and installs
   # plugin-check via WP-CLI after wp-env start with a post-boot check).

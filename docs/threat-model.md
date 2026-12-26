@@ -126,7 +126,7 @@ None stated in the repository; no `SECURITY.md` or security policy section exist
   - I2 The deployed tree excludes `.git*`, `.github`, `.vscode`, `ci-build`, `dist`, `node_modules` and `.wordpress-org`; every other tracked path is published, including `tests/`, `scripts/`, `docs/`, `composer.json`, `composer.lock` and `.wp-env.json`. Enforced: `.github/workflows/deploy.yml` `Update trunk`.
   - I3 A `trunk` deploy rewrites `Stable tag` to the version currently live on WordPress.org so testing builds do not auto-update merchants. Enforced: `.github/workflows/deploy.yml` `Revert stable tag for trunk deploy`.
   - I4 Release version strings are validated and applied by one script rather than hand-edited across files. Enforced: `.github/workflows/prepare-release.yml`, `scripts/bump-version.sh`.
-  - I5 Every workflow action is pinned to a full commit SHA, and each workflow declares explicit least-privilege `permissions:` (`contents: read` for CI, `contents: write` only where a GitHub release or release asset is written). Enforced: `.github/workflows/*.yml`.
+  - I5 Every workflow action is pinned to a full commit SHA, and each workflow declares explicit least-privilege `permissions:` (`contents: read` for CI; `contents: write` only where a GitHub release or release asset is written, or where `prepare-release.yml` pushes the `release/vX.Y.Z` branch, which additionally requests `pull-requests: write` to open the release PR). Enforced: `.github/workflows/*.yml`, `.github/workflows/prepare-release.yml` `permissions`.
 - sinks: the WordPress.org SVN trunk/tags and assets, the GitHub release asset zip, the version files in the repository.
 
 ## Global invariants
