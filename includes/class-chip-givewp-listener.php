@@ -301,7 +301,7 @@ class Chip_Givewp_Listener {
 	 */
 	private function publish_donation( $donation_id, $payment ) {
 		if ( ! self::should_publish( $donation_id ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Publish ignored: the donation is refunded, cancelled or already complete.', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'publish_ignored', LogType::NOTICE, __( 'Publish ignored: the donation is refunded, cancelled or already complete.', 'chip-for-givewp' ), $payment );
 
 			return false;
 		}
@@ -382,7 +382,7 @@ class Chip_Givewp_Listener {
 	private function handle_cancel( $donation_id, $form_id, $prefix ) {
 
 		if ( give_is_payment_complete( $donation_id ) || 'refunded' === give_get_payment_status( $donation_id ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: donation is already paid or refunded', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_ignored_settled', LogType::NOTICE, __( 'Cancel ignored: donation is already paid or refunded', 'chip-for-givewp' ) );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, true );
 			return;
 		}
@@ -390,7 +390,7 @@ class Chip_Givewp_Listener {
 		$payment_id = give_get_meta( $donation_id, '_chip_purchase_id', true, false, 'donation' );
 
 		if ( ! $payment_id ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: no CHIP purchase id is stored for the donation', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_ignored_no_purchase', LogType::ERROR, __( 'Cancel ignored: no CHIP purchase id is stored for the donation', 'chip-for-givewp' ) );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
 			return;
 		}
@@ -402,13 +402,13 @@ class Chip_Givewp_Listener {
 		$payment = $chip->get_payment( $payment_id );
 
 		if ( ! is_array( $payment ) || empty( $payment['id'] ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: the CHIP payment could not be retrieved', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_ignored_retrieve', LogType::ERROR, __( 'Cancel ignored: the CHIP payment could not be retrieved', 'chip-for-givewp' ) );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
 			return;
 		}
 
 		if ( isset( $payment['status'] ) && 'paid' === $payment['status'] ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: CHIP reports the payment as paid', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_ignored_paid', LogType::NOTICE, __( 'Cancel ignored: CHIP reports the payment as paid', 'chip-for-givewp' ), $payment );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, true );
 			return;
 		}
@@ -420,7 +420,7 @@ class Chip_Givewp_Listener {
 		 * then overwrite a paid donation.
 		 */
 		if ( ! Chip_Givewp_Helper::acquire_donation_lock( $donation_id, 'payment', 5 ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Cancel ignored: could not acquire the donation lock', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_lock_busy', LogType::ERROR, __( 'Cancel ignored: could not acquire the donation lock', 'chip-for-givewp' ) );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix );
 			return;
 		}
@@ -429,13 +429,13 @@ class Chip_Givewp_Listener {
 		$payment = $chip->get_payment( $payment_id );
 
 		if ( ! self::should_cancel( $donation_id, $payment ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Cancel ignored: the donation changed while the lock was taken', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_ignored_changed', LogType::NOTICE, __( 'Cancel ignored: the donation changed while the lock was taken', 'chip-for-givewp' ), $payment );
 			Chip_Givewp_Helper::release_donation_lock( $donation_id, 'payment' );
 			$this->redirect_after_cancel( $donation_id, $form_id, $prefix, give_is_payment_complete( $donation_id ) );
 			return;
 		}
 
-		Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Donor cancelled the payment on CHIP checkout', 'chip-for-givewp' ) );
+		Chip_Givewp_Helper::log_throttled( $donation_id, 'cancel_completed', LogType::INFO, __( 'Donor cancelled the payment on CHIP checkout', 'chip-for-givewp' ) );
 		give_update_payment_status( $donation_id, 'cancelled' );
 
 		Chip_Givewp_Helper::release_donation_lock( $donation_id, 'payment' );
@@ -543,20 +543,34 @@ class Chip_Givewp_Listener {
 			}
 
 			if ( '' === $public_key ) {
-				$chip       = Chip_Givewp_API::get_instance( $secret_key, '' );
-				$public_key = str_replace( '\n', "\n", $chip->get_public_key() );
+				/*
+				 * An unauthenticated request can choose any company_id, and a cache
+				 * miss would otherwise fetch the public key and company UID from
+				 * the CHIP API on every hit. Keep the lookup to one attempt per
+				 * five minutes; both purchase paths pre-cache the key, so a normal
+				 * callback does not depend on this fallback.
+				 */
+				if ( ! get_transient( 'chip_givewp_public_key_fetch' ) ) {
+					set_transient( 'chip_givewp_public_key_fetch', 1, 5 * MINUTE_IN_SECONDS );
 
-				Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Public key successfully fetched', 'chip-for-givewp' ) );
+					$chip               = Chip_Givewp_API::get_instance( $secret_key, '' );
+					$fetched_public_key = $chip->get_public_key();
+					$public_key         = is_string( $fetched_public_key ) ? str_replace( '\n', "\n", $fetched_public_key ) : '';
 
-				$company_uid = $chip->get_company_uid();
-				if ( is_string( $company_uid ) && '' !== $company_uid ) {
-					update_option( 'gwp_chip_public_key_' . $company_uid, $public_key, false );
+					if ( '' !== $public_key ) {
+						Chip_Givewp_Helper::log_throttled( $donation_id, 'public_key_fetched', LogType::INFO, __( 'Public key successfully fetched', 'chip-for-givewp' ) );
+
+						$company_uid = $chip->get_company_uid();
+						if ( is_string( $company_uid ) && '' !== $company_uid ) {
+							update_option( 'gwp_chip_public_key_' . $company_uid, $public_key, false );
+						}
+					}
 				}
 			}
 
 			if ( '' === $public_key ) {
 				$message = __( 'Success callback failed to be processed due to failure in verification. No public key available.', 'chip-for-givewp' );
-				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, $message );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'public_key_unavailable', LogType::ERROR, $message );
 				give_die( $message, __( 'Failed verification', 'chip-for-givewp' ), 403 );
 			}
 
@@ -564,13 +578,13 @@ class Chip_Givewp_Listener {
 			$signature     = $signature_b64 ? base64_decode( $signature_b64, true ) : false;
 
 			if ( false === $signature ) {
-				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Failed to decode X-Signature.', 'chip-for-givewp' ) );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'signature_decode_failed', LogType::ERROR, __( 'Failed to decode X-Signature.', 'chip-for-givewp' ) );
 				give_die( __( 'Invalid signature format.', 'chip-for-givewp' ), 403 );
 			}
 
 			$key = openssl_pkey_get_public( $public_key );
 			if ( false === $key ) {
-				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Invalid public key.', 'chip-for-givewp' ) );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'public_key_invalid', LogType::ERROR, __( 'Invalid public key.', 'chip-for-givewp' ) );
 				give_die( __( 'Invalid public key.', 'chip-for-givewp' ), 403 );
 			}
 
@@ -581,14 +595,14 @@ class Chip_Givewp_Listener {
 			if ( ! $verified ) {
 				$message = __( 'Success callback failed to be processed due to failure in verification. Falling back to API lookup.', 'chip-for-givewp' );
 
-				Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, $message );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'callback_fallback_lookup', LogType::NOTICE, $message );
 
 				$brand_id = Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix );
 				$chip     = Chip_Givewp_API::get_instance( $secret_key, $brand_id );
 				$payment  = $chip->get_payment( $payment_id );
 
 				if ( ! is_array( $payment ) || empty( $payment['id'] ) ) {
-					Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'API fallback failed to retrieve payment.', 'chip-for-givewp' ) );
+					Chip_Givewp_Helper::log_throttled( $donation_id, 'callback_fallback_failed', LogType::ERROR, __( 'API fallback failed to retrieve payment.', 'chip-for-givewp' ) );
 					give_die( __( 'Failed verification and API fallback failed.', 'chip-for-givewp' ), 403 );
 				}
 			} else {
@@ -601,7 +615,7 @@ class Chip_Givewp_Listener {
 				$payload_id = isset( $payload['id'] ) ? (string) $payload['id'] : '';
 
 				if ( ! self::payload_matches_purchase( $payload_id, (string) $payment_id ) ) {
-					Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Callback payload rejected: it does not belong to this donation.', 'chip-for-givewp' ) );
+					Chip_Givewp_Helper::log_throttled( $donation_id, 'callback_payload_mismatch', LogType::ERROR, __( 'Callback payload rejected: it does not belong to this donation.', 'chip-for-givewp' ) );
 					wp_die(
 						esc_html__( 'Callback payload does not belong to this donation.', 'chip-for-givewp' ),
 						esc_html__( 'Failed verification', 'chip-for-givewp' ),
@@ -614,16 +628,16 @@ class Chip_Givewp_Listener {
 
 			$payment_id = is_array( $payment ) && array_key_exists( 'id', $payment ) ? sanitize_key( $payment['id'] ) : '';
 
-			Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Callback message successfully validated', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'callback_validated', LogType::INFO, __( 'Callback message successfully validated', 'chip-for-givewp' ), $payment );
 		} elseif ( $payment_id ) {
 			$brand_id = Chip_Givewp_Helper::get_fields( $form_id, 'chip-brand-id', $prefix );
 
 			$chip    = Chip_Givewp_API::get_instance( $secret_key, $brand_id );
 			$payment = $chip->get_payment( $payment_id );
 
-			Chip_Givewp_Helper::log( $donation_id, LogType::HTTP, __( 'Successfully get purchases', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'purchases_fetched', LogType::HTTP, __( 'Successfully get purchases', 'chip-for-givewp' ), $payment );
 		} else {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Unexpected response', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'unexpected_response', LogType::ERROR, __( 'Unexpected response', 'chip-for-givewp' ) );
 			give_die( __( 'Unexpected response', 'chip-for-givewp' ) );
 		}
 
@@ -633,12 +647,12 @@ class Chip_Givewp_Listener {
 		// "total does not match" instead of the real API failure.
 		if ( ! is_array( $payment ) ) {
 			$message = __( 'Failed to retrieve the payment from CHIP.', 'chip-for-givewp' );
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, $message );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'payment_retrieve_failed', LogType::ERROR, $message );
 			give_die( $message, __( 'Failed verification', 'chip-for-givewp' ), 403 );
 		}
 
 		if ( give_get_payment_total( $donation_id ) !== round( $payment['purchase']['total'] / 100, give_get_price_decimals( $donation_id ) ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Payment total does not match!', 'chip-for-givewp' ), $payment );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'payment_total_mismatch', LogType::ERROR, __( 'Payment total does not match!', 'chip-for-givewp' ), $payment );
 			give_die( __( 'Payment total does not match!', 'chip-for-givewp' ) );
 		}
 
@@ -652,7 +666,7 @@ class Chip_Givewp_Listener {
 			 * the money that already moved.
 			 */
 			if ( ! Chip_Givewp_Helper::acquire_donation_lock( $donation_id, 'payment', 5 ) ) {
-				Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Could not acquire payment lock, possible duplicate processing attempt.', 'chip-for-givewp' ) );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'failure_lock_busy', LogType::ERROR, __( 'Could not acquire payment lock, possible duplicate processing attempt.', 'chip-for-givewp' ) );
 				wp_die(
 					esc_html__( 'Payment is being processed, please refresh in a moment.', 'chip-for-givewp' ),
 					esc_html__( 'Please wait', 'chip-for-givewp' ),
@@ -679,7 +693,7 @@ class Chip_Givewp_Listener {
 				$payment = $latest_payment;
 
 				if ( 'paid' === $payment['status'] ) {
-					Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'The payment completed before the failure write; the donation is published instead.', 'chip-for-givewp' ), $payment );
+					Chip_Givewp_Helper::log_throttled( $donation_id, 'failure_race_published', LogType::INFO, __( 'The payment completed before the failure write; the donation is published instead.', 'chip-for-givewp' ), $payment );
 
 					$this->publish_donation( $donation_id, $payment );
 					$this->release_payment_lock_and_redirect( $donation_id, true );
@@ -700,7 +714,7 @@ class Chip_Givewp_Listener {
 			}
 
 			if ( ! self::should_fail( $donation_id ) ) {
-				Chip_Givewp_Helper::log( $donation_id, LogType::NOTICE, __( 'Failure ignored: the donation is no longer in a state a failure may replace.', 'chip-for-givewp' ), $payment );
+				Chip_Givewp_Helper::log_throttled( $donation_id, 'failure_state_unchanged', LogType::NOTICE, __( 'Failure ignored: the donation is no longer in a state a failure may replace.', 'chip-for-givewp' ), $payment );
 
 				$this->release_payment_lock_and_redirect( $donation_id, give_is_payment_complete( $donation_id ) );
 			}
@@ -722,7 +736,7 @@ class Chip_Givewp_Listener {
 		}
 
 		if ( ! Chip_Givewp_Helper::acquire_donation_lock( $donation_id, 'payment', 15 ) ) {
-			Chip_Givewp_Helper::log( $donation_id, LogType::ERROR, __( 'Could not acquire payment lock, possible duplicate processing attempt.', 'chip-for-givewp' ) );
+			Chip_Givewp_Helper::log_throttled( $donation_id, 'paid_lock_busy', LogType::ERROR, __( 'Could not acquire payment lock, possible duplicate processing attempt.', 'chip-for-givewp' ) );
 			wp_die(
 				esc_html__( 'Payment is being processed, please refresh in a moment.', 'chip-for-givewp' ),
 				esc_html__( 'Please wait', 'chip-for-givewp' ),
@@ -744,7 +758,7 @@ class Chip_Givewp_Listener {
 			give_get_success_page_uri()
 		);
 
-		Chip_Givewp_Helper::log( $donation_id, LogType::INFO, __( 'Processing completed', 'chip-for-givewp' ), $payment );
+		Chip_Givewp_Helper::log_throttled( $donation_id, 'processing_completed', LogType::INFO, __( 'Processing completed', 'chip-for-givewp' ), $payment );
 
 		$success_url = Chip_Givewp_Helper::get_fields( $form_id, 'chip-success-url', $prefix );
 		if ( $success_url && filter_var( $success_url, FILTER_VALIDATE_URL ) ) {
